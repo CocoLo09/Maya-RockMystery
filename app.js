@@ -281,7 +281,7 @@ audio.addEventListener('timeupdate',updateSeekUI);
 audio.addEventListener('canplay',()=>{$('#durationTime').textContent=fmt(audio.duration);});
 audio.addEventListener('error',()=>{console.warn('No se pudo cargar el audio actual.');});
 document.addEventListener('keydown',e=>{
-  if(e.code==='Space' && document.activeElement.tagName!=='INPUT'){e.preventDefault();togglePlay();}
+  if(e.code==='Space' && !document.activeElement.closest('input,button,a,textarea,select,[contenteditable]')){e.preventDefault();togglePlay();}
   if(e.key==='Escape' && currentTab) closePanel();
   if(currentTab==='cards'){
     if(e.key==='ArrowRight'){nextCard(1);restartCardAuto();}
