@@ -213,38 +213,130 @@ function startCardAuto(){
 function restartCardAuto(){startCardAuto();}
 async function updateVisitCounter(){
   const display=$('#visitNumber');
+  const badge=$('#visitBadge');
+  const label=$('#visitLabel');
   const seenKey='maya_v25_unique_seen';
   const cacheKey='maya_v25_unique_total';
+  const ns='xatspace-maya-109865673';
+  const key='maya-v25-visitantes-unicos';
   const read=k=>{try{return localStorage.getItem(k);}catch{return null;}};
   const save=(k,v)=>{try{localStorage.setItem(k,v);}catch{}};
-  const old=read(cacheKey);
-  if(old!==null && Number.isFinite(Number(old))) display.textContent=Number(old).toLocaleString('es-MX');
-  const preview=!['http:','https:'].includes(location.protocol)||['localhost','127.0.0.1','::1','[::1]'].includes(location.hostname);
-  if(preview){
-    if(old===null) display.textContent='0';
-    display.title='Vista previa local: el contador real se actualiza al publicarse en GitHub Pages.';
-    return;
-  }
-  const url=new URL('https://counterapi.com/api/xatspace-maya-109865673/view/maya-v25-visitantes-unicos');
-  url.searchParams.set('unique','true');
-  if(read(seenKey)==='1') url.searchParams.set('readOnly','true');
-  const controller=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),6500);
-  try{
-    const response=await fetch(url,{cache:'no-store',mode:'cors',signal:controller.signal});
-    if(!response.ok) throw new Error('Counter HTTP');
-    const data=await response.json();
-    const count=Number(data.value);
-    if(!Number.isFinite(count)) throw new Error('Counter value');
+  const parse=value=>{
+    if(typeof value!=='number' && (typeof value!=='string' || !/^\d+$/.test(value))) return null;
+    const n=Number(value);
+    return Number.isSafeInteger(n)&&n>=0?n:null;
+  };
+  const cached=parse(read(cacheKey));
+  const seen=read(seenKey)==='1';
+  const confirmed=(count)=>{
+    display.classList.remove('counter-status','hidden');
     display.textContent=count.toLocaleString('es-MX');
     display.title='Visitas únicas registradas';
+    display.removeAttribute('aria-busy');
+    label.classList.remove('hidden');
+    badge.classList.add('hidden');
     save(cacheKey,String(count));
     save(seenKey,'1');
+  };
+  const status=(message,title)=>{
+    display.classList.add('counter-status');
+    display.textContent=message;
+    display.title=title;
+    display.removeAttribute('aria-busy');
+  };
+  if(cached!==null){
+    display.classList.remove('counter-status');
+    display.textContent=cached.toLocaleString('es-MX');
+    display.title='Último total confirmado; consultando actualización.';
+  }
+  const preview=['file:'].includes(location.protocol)||['localhost','127.0.0.1','::1','[::1]'].includes(location.hostname);
+  if(preview){
+    if(cached===null) status('Vista local','El total real se consulta en la página publicada.');
+    else display.removeAttribute('aria-busy');
+    return;
+  }
+  const params=new URLSearchParams({unique:'true'});
+  if(seen) params.set('readOnly','true');
+  const endpoint=new URL('https://counterapi.com/api/'+ns+'/view/'+key);
+  endpoint.search=params.toString();
+  async function viaFetch(){
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),4500);
+    try{
+      const response=await fetch(endpoint,{cache:'no-store',mode:'cors',signal:controller.signal});
+      if(!response.ok) throw new Error('Counter HTTP');
+      const data=await response.json();
+      const count=parse(data?.value);
+      if(count===null) throw new Error('Counter value');
+      return count;
+    }finally{clearTimeout(timer);}
+  }
+  function viaJSONP(){
+    return new Promise((resolve,reject)=>{
+      const callback='mayaVisitCb_'+Math.random().toString(36).slice(2);
+      const url=new URL(endpoint);
+      url.searchParams.set('callback',callback);
+      const script=document.createElement('script');
+      let done=false;
+      let timer;
+      const finish=(error,count)=>{
+        if(done) return;
+        done=true;
+        clearTimeout(timer);
+        script.remove();
+        delete window[callback];
+        if(error) reject(error); else resolve(count);
+      };
+      window[callback]=data=>{
+        const count=parse(data?.value);
+        if(count===null) finish(new Error('Counter value'));
+        else finish(null,count);
+      };
+      script.async=true;
+      script.onerror=()=>finish(new Error('Counter script'));
+      script.onload=()=>finish(new Error('Counter callback missing'));
+      script.src=url.href;
+      timer=setTimeout(()=>finish(new Error('Counter timeout')),4500);
+      document.head.appendChild(script);
+    });
+  }
+  function viaBadge(){
+    return new Promise((resolve,reject)=>{
+      const url=new URL('https://counterapi.com/counter.svg');
+      url.search=new URLSearchParams({...Object.fromEntries(params),ns,action:'view',key,label:'Visitas únicas',style:'flat',color:'e193ba',labelColor:'151017',_t:String(Date.now())}).toString();
+      let done=false;
+      const finish=(ok)=>{
+        if(done) return;
+        done=true;
+        clearTimeout(timer);
+        badge.onload=badge.onerror=null;
+        if(ok) resolve(); else{badge.removeAttribute('src');reject(new Error('Counter badge'));}
+      };
+      const timer=setTimeout(()=>finish(false),4500);
+      badge.onload=()=>finish(true);
+      badge.onerror=()=>finish(false);
+      badge.src=url.href;
+    });
+  }
+  try{
+    try{confirmed(await viaFetch());}
+    catch{confirmed(await viaJSONP());}
+    return;
   }catch{
-    display.title='No se pudo actualizar temporalmente el contador';
-    if(old===null) display.textContent='—';
-  }finally{
-    clearTimeout(timer);
+    try{
+      await viaBadge();
+      badge.classList.remove('hidden');
+      label.classList.add('hidden');
+      display.classList.add('hidden');
+      display.removeAttribute('aria-busy');
+      return;
+    }catch{
+      if(cached===null) status('No disponible','No se pudo conectar al contador. Intenta de nuevo más tarde.');
+      else{
+        display.title='Último total confirmado; no se pudo actualizar.';
+        display.removeAttribute('aria-busy');
+      }
+    }
   }
 }
 $('#enterBtn').addEventListener('click',showPlayer);
